@@ -1,0 +1,15 @@
+import { Controller, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { UploadsService } from './uploads.service';
+import { createVideoUploadInterceptor } from './uploads.constants';
+import type { UploadMetadata } from '../common/interfaces/domain';
+
+@Controller('uploads')
+export class UploadsController {
+  constructor(private readonly uploadsService: UploadsService) {}
+
+  @Post()
+  @UseInterceptors(createVideoUploadInterceptor())
+  async upload(@UploadedFile() file?: Express.Multer.File): Promise<UploadMetadata> {
+    return this.uploadsService.createFromMulterFile(file);
+  }
+}
