@@ -34,6 +34,12 @@ export interface AnalysisSummary {
   thumbnailUrl: string | null;
 }
 
+export interface AnalysisExportLinks {
+  resultJson: string;
+  metricsCsv: string;
+  tracksCsv: string;
+}
+
 export interface AnalysisDetail {
   id: string;
   sport: SportType;
@@ -48,6 +54,7 @@ export interface AnalysisDetail {
   heatmapUrl: string | null;
   thumbnailUrl: string | null;
   downloadUrl: string;
+  exportLinks: AnalysisExportLinks | null;
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;

@@ -1,9 +1,27 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import type { AnalysisDetail, UploadMetadata } from '../common/interfaces/domain';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Res,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import type { AnalysisDetail, AnalysisRecord, UploadMetadata } from '../common/interfaces/domain';
 import { AnalysesService } from './analyses.service';
+import { ExportService } from './export.service';
 import { OrchestratorService } from './orchestrator.service';
 import { CreateAnalysisDto } from './dto/create-analysis.dto';
 import { UploadsService } from '../uploads/uploads.service';
+
+const uuidV4 = new ParseUUIDPipe({ version: '4' });
+
+function attachmentFilename(name: string): string {
+  return `attachment; filename="${name.replace(/[^\w.-]+/g, '_')}"`;
+}
 
 @Controller('analyses')
 export class AnalysesController {
@@ -11,6 +29,7 @@ export class AnalysesController {
     private readonly analyses: AnalysesService,
     private readonly orchestrator: OrchestratorService,
     private readonly uploads: UploadsService,
+    private readonly exports: ExportService,
   ) {}
 
   @Post()
@@ -22,10 +41,76 @@ export class AnalysesController {
 
   @Get(':id')
   async findOne(
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', uuidV4) id: string,
   ): Promise<AnalysisDetail> {
     const record = await this.analyses.getRequired(id);
     return this.toDetail(record);
+  }
+
+  @Get(':id/download')
+  async downloadVideo(@Param('id', uuidV4) id: string, @Res() res: Response): Promise<void> {
+    const record = await this.requireCompleted(id);
+    const filePath = await this.exports.assertProcessedVideo(record);
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader(
+      'Content-Disposition',
+      attachmentFilename(`analysis-${record.id.slice(0, 8)}-annotated.mp4`),
+    );
+    res.sendFile(filePath);
+  }
+
+  @Get(':id/export/result.json')
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  async exportResultJson(@Param('id', uuidV4) id: string, @Res() res: Response): Promise<void> {
+    const record = await this.requireCompleted(id);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      attachmentFilename(`analysis-${record.id.slice(0, 8)}-result.json`),
+    );
+    res.send(
+      JSON.stringify(
+        {
+          analysisId: record.id,
+          sport: record.sport,
+          createdAt: record.createdAt,
+          completedAt: record.completedAt,
+          result: record.result,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  @Get(':id/export/metrics.csv')
+  async exportMetricsCsv(@Param('id', uuidV4) id: string, @Res() res: Response): Promise<void> {
+    const record = await this.requireCompleted(id);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      attachmentFilename(`analysis-${record.id.slice(0, 8)}-metrics.csv`),
+    );
+    res.send(this.exports.metricsCsv(record));
+  }
+
+  @Get(':id/export/tracks.csv')
+  async exportTracksCsv(@Param('id', uuidV4) id: string, @Res() res: Response): Promise<void> {
+    const record = await this.requireCompleted(id);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      attachmentFilename(`analysis-${record.id.slice(0, 8)}-tracks.csv`),
+    );
+    res.send(this.exports.tracksCsv(record));
+  }
+
+  private async requireCompleted(id: string): Promise<AnalysisRecord> {
+    const record = await this.analyses.getRequired(id);
+    if (record.status !== 'completed' || !record.result) {
+      throw new BadRequestException('This analysis has not finished processing yet.');
+    }
+    return record;
   }
 
   private async toDetail(record: Awaited<ReturnType<AnalysesService['getRequired']>>): Promise<AnalysisDetail> {
@@ -48,6 +133,7 @@ export class AnalysesController {
       if (!completed) return null;
       return `/storage/analyses/${record.id}/${artifacts && name ? name : fallback}`;
     };
+    const baseUrl = `/api/v1/analyses/${record.id}`;
 
     return {
       id: record.id,
@@ -62,7 +148,14 @@ export class AnalysesController {
       processedVideoUrl: artifactUrl(artifacts?.processedVideo, 'processed.mp4'),
       heatmapUrl: artifactUrl(artifacts?.heatmap, 'heatmap.png'),
       thumbnailUrl: artifactUrl(artifacts?.thumbnail, 'thumbnail.jpg'),
-      downloadUrl: `/api/v1/analyses/${record.id}/download`,
+      downloadUrl: `${baseUrl}/download`,
+      exportLinks: completed
+        ? {
+            resultJson: `${baseUrl}/export/result.json`,
+            metricsCsv: `${baseUrl}/export/metrics.csv`,
+            tracksCsv: `${baseUrl}/export/tracks.csv`,
+          }
+        : null,
       createdAt: record.createdAt,
       startedAt: record.startedAt ?? null,
       completedAt: record.completedAt ?? null,

@@ -1,5 +1,5 @@
 import { IsIn, IsUUID } from 'class-validator';
-import { SPORT_TYPES } from '../common/interfaces/domain';
+import { SPORT_TYPES } from '../../common/interfaces/domain';
 
 export class CreateAnalysisDto {
   @IsUUID()

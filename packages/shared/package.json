@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "typescript": "^5.5.4"
+  },
+  "dependencies": {
+    "sportvision-ai": "file:../.."
   }
 }

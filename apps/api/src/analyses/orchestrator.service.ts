@@ -5,6 +5,7 @@ import type {
   AnalysisResult,
   AnalysisRecord,
   StageKey,
+  StageProgress,
 } from '../common/interfaces/domain';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { StorageService } from '../storage/storage.service';

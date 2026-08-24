@@ -187,3 +187,30 @@ export interface AnalysisRecord {
   completedAt: string | null;
   updatedAt: string;
 }
+
+export interface AnalysisExportLinks {
+  resultJson: string;
+  metricsCsv: string;
+  tracksCsv: string;
+}
+
+export interface AnalysisDetail {
+  id: string;
+  sport: SportType;
+  status: JobStatus;
+  progress: number;
+  currentStage: StageKey | null;
+  stages: StageProgress[];
+  upload: UploadMetadata;
+  result: AnalysisResult | null;
+  error: string | null;
+  processedVideoUrl: string | null;
+  heatmapUrl: string | null;
+  thumbnailUrl: string | null;
+  downloadUrl: string;
+  exportLinks: AnalysisExportLinks | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  updatedAt: string;
+}
