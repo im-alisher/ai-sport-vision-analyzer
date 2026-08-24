@@ -50,8 +50,9 @@ export interface UploadHandle {
 export function uploadVideo(file: File, onProgress?: (percent: number) => void): UploadHandle {
   const xhr = new XMLHttpRequest();
 
-  const promise = new Promise<UploadMetadata>((resolve, reject) => {
-    xhr.open('POST', `${API_URL}/uploads`);
+    const promise = new Promise<UploadMetadata>((resolve, reject) => {
+      xhr.open('POST', `${API_URL}/uploads`);
+      xhr.responseType = 'json';
 
     xhr.onload = () => {
       const body = xhr.response as UploadMetadata | ApiErrorBody | null;
