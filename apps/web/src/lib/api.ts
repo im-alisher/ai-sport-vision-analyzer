@@ -1,4 +1,9 @@
-import type { ApiErrorBody, UploadMetadata } from '@shared';
+import type {
+  AnalysisDetail,
+  ApiErrorBody,
+  CreateAnalysisPayload,
+  UploadMetadata,
+} from '@shared';
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -76,4 +81,20 @@ export function uploadVideo(file: File, onProgress?: (percent: number) => void):
   }
 
   return { promise, abort: () => xhr.abort() };
+}
+
+export async function createAnalysis(payload: CreateAnalysisPayload): Promise<AnalysisDetail> {
+  const response = await fetch(`${API_URL}/analyses`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as AnalysisDetail;
+}
+
+export async function getAnalysis(analysisId: string): Promise<AnalysisDetail> {
+  const response = await fetch(`${API_URL}/analyses/${analysisId}`);
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as AnalysisDetail;
 }

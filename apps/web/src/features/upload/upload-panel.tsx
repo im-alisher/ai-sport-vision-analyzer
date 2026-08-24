@@ -1,12 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
-import { CheckCircle2, Film, Loader2, X } from 'lucide-react';
-import type { SportType, UploadMetadata } from '@shared';
+import { useNavigate } from 'react-router-dom';
+import { Film, Loader2, X } from 'lucide-react';
+import type { SportType } from '@shared';
 import { UPLOAD_ALLOWED_EXTENSIONS, UPLOAD_MAX_SIZE_BYTES } from '@shared';
-import { uploadVideo, getErrorMessage, type UploadHandle } from '@/lib/api';
+import {
+  uploadVideo,
+  createAnalysis,
+  getErrorMessage,
+  ApiError,
+  type UploadHandle,
+} from '@/lib/api';
 import { formatBytes } from '@/lib/format';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { ProgressBar } from '@/components/ui/progress-bar';
 import { Dropzone } from './dropzone';
 import { SportSelector } from './sport-selector';
@@ -14,7 +19,7 @@ import { SportSelector } from './sport-selector';
 type PanelState =
   | { kind: 'idle' }
   | { kind: 'uploading'; progress: number }
-  | { kind: 'success'; upload: UploadMetadata };
+  | { kind: 'creating' };
 
 const ACCEPT = UPLOAD_ALLOWED_EXTENSIONS.join(',');
 const HINT = `${UPLOAD_ALLOWED_EXTENSIONS.map((e) => e.replace('.', '').toUpperCase()).join(' · ')} up to ${formatBytes(UPLOAD_MAX_SIZE_BYTES)}`;
@@ -32,13 +37,14 @@ function validateFile(file: File): string | null {
 }
 
 export function UploadPanel() {
+  const navigate = useNavigate();
   const [sport, setSport] = useState<SportType | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<PanelState>({ kind: 'idle' });
   const handleRef = useRef<UploadHandle | null>(null);
 
-  const busy = state.kind === 'uploading';
+  const busy = state.kind === 'uploading' || state.kind === 'creating';
 
   const selectFile = useCallback((selected: File) => {
     setError(validateFile(selected));
@@ -62,9 +68,10 @@ export function UploadPanel() {
     });
     handleRef.current = handle;
 
+    let uploadId: string;
     try {
       const upload = await handle.promise;
-      setState({ kind: 'success', upload });
+      uploadId = upload.id;
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === 'AbortError') {
         setState({ kind: 'idle' });
@@ -72,50 +79,28 @@ export function UploadPanel() {
       }
       setError(getErrorMessage(caught));
       setState({ kind: 'idle' });
+      return;
+    }
+
+    setState({ kind: 'creating' });
+    try {
+      const analysis = await createAnalysis({ uploadId, sport });
+      navigate(`/analyses/${analysis.id}`);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409 && caught.body?.existingId) {
+        navigate(`/analyses/${caught.body.existingId}`);
+        return;
+      }
+      setError(
+        `${getErrorMessage(caught)} The video was uploaded successfully — try starting the analysis again.`,
+      );
+      setState({ kind: 'idle' });
     }
   }
 
   function cancelUpload() {
     handleRef.current?.abort();
     handleRef.current = null;
-  }
-
-  if (state.kind === 'success') {
-    return (
-      <Card>
-        <CardContent className="p-8 text-center sm:p-10">
-          <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
-          <h2 className="mt-4 text-lg font-semibold tracking-tight">Upload complete</h2>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Your video is stored safely on the server.
-          </p>
-          <dl className="mx-auto mt-6 max-w-sm space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-left text-sm dark:border-zinc-800 dark:bg-zinc-800/40">
-            <div className="flex items-center justify-between gap-4">
-              <dt className="text-zinc-500 dark:text-zinc-400">File</dt>
-              <dd className="truncate font-medium">{state.upload.originalName}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <dt className="text-zinc-500 dark:text-zinc-400">Size</dt>
-              <dd className="font-medium">{formatBytes(state.upload.sizeBytes)}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <dt className="text-zinc-500 dark:text-zinc-400">Sport</dt>
-              <dd>
-                <Badge tone="accent" className="capitalize">
-                  {sport}
-                </Badge>
-              </dd>
-            </div>
-          </dl>
-          <p className="mt-6 text-xs text-zinc-400 dark:text-zinc-500">
-            Automatic analysis arrives with the processing pipeline in the next release.
-          </p>
-          <Button variant="secondary" size="sm" className="mt-4" onClick={reset}>
-            Analyze another video
-          </Button>
-        </CardContent>
-      </Card>
-    );
   }
 
   return (
@@ -185,7 +170,16 @@ export function UploadPanel() {
         disabled={!file || !sport || busy || Boolean(error)}
         onClick={() => void startUpload()}
       >
-        {busy ? 'Uploading…' : 'Upload video'}
+        {state.kind === 'creating' ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Starting analysis…
+          </>
+        ) : busy ? (
+          'Uploading…'
+        ) : (
+          'Upload & analyze'
+        )}
       </Button>
 
       {!busy && (
