@@ -7,6 +7,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
+from app.analytics import compute_analytics
 from app.config import VisionSettings
 from app.core.errors import PipelineError
 from app.detection.factory import build_detector
@@ -89,6 +90,16 @@ class AnalysisPipeline:
             processed_path, self._settings.ffmpeg_timeout_seconds
         )
 
+        report("analytics", 96.0)
+        analytics_section = compute_analytics(
+            histories,
+            fps=video["fps"],
+            width=video["width"],
+            height=video["height"],
+            sport=request.sport.value,
+        )
+        report("analytics", 99.0)
+
         warnings: list[str] = []
         if not browser_compatible:
             warnings.append(
@@ -127,6 +138,7 @@ class AnalysisPipeline:
                 "maxPointsPerTrack": request.options.trail_length,
             },
             "heatmap": heatmap_section,
+            "analytics": analytics_section,
             "artifacts": artifacts,
             "browserCompatibleVideo": browser_compatible,
             "warnings": warnings,
