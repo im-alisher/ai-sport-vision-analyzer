@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 import cv2
+import numpy as np
 
 from app.config import VisionSettings
 from app.core.errors import PipelineError
@@ -14,6 +15,7 @@ from app.models.schemas import AnalyzeRequest
 from app.pipeline.serialization import build_histories, build_tracking_section
 from app.pose.skeleton import SKELETON_DEFINITION, draw_skeleton
 from app.render.annotator import draw_detection_box
+from app.render.heatmap import HeatmapAggregator
 from app.render.palette import track_color_bgr
 from app.render.trails import TrailRenderer
 from app.render.transcode import reencode_for_browsers
@@ -46,17 +48,24 @@ class AnalysisPipeline:
 
         processed_path = output_dir / "processed.mp4"
         thumbnail_path = output_dir / "thumbnail.jpg"
+        heatmap_path = output_dir / "heatmap.png"
         trail_renderer = (
             TrailRenderer(request.options.trail_length)
             if request.options.trails_enabled
             else None
         )
-        self._run_render_pass(
+        heatmap_aggregator = (
+            HeatmapAggregator(video["width"], video["height"])
+            if request.options.heatmap_enabled
+            else None
+        )
+        first_frame = self._run_render_pass(
             video=video,
             video_path=request.video_path,
             frames_instances=frames_instances,
             histories=histories,
             trail_renderer=trail_renderer,
+            heatmap_aggregator=heatmap_aggregator,
             out_path=processed_path,
             thumbnail_path=thumbnail_path,
             report=report,
@@ -64,6 +73,17 @@ class AnalysisPipeline:
         artifacts: dict[str, str] = {"processedVideo": processed_path.name}
         if thumbnail_path.is_file():
             artifacts["thumbnail"] = thumbnail_path.name
+
+        heatmap_section: dict[str, object] = {"enabled": False}
+        if heatmap_aggregator is not None:
+            if first_frame is not None and heatmap_aggregator.save_image(heatmap_path, first_frame):
+                artifacts["heatmap"] = heatmap_path.name
+            heatmap_section = {
+                "enabled": True,
+                "gridWidth": heatmap_aggregator.grid_width,
+                "gridHeight": heatmap_aggregator.grid_height,
+                "peakIntensity": round(heatmap_aggregator.peak_intensity, 2),
+            }
 
         browser_compatible = reencode_for_browsers(
             processed_path, self._settings.ffmpeg_timeout_seconds
@@ -106,6 +126,7 @@ class AnalysisPipeline:
                 "enabled": request.options.trails_enabled,
                 "maxPointsPerTrack": request.options.trail_length,
             },
+            "heatmap": heatmap_section,
             "artifacts": artifacts,
             "browserCompatibleVideo": browser_compatible,
             "warnings": warnings,
@@ -187,10 +208,11 @@ class AnalysisPipeline:
         frames_instances: list[list[TrackedInstance]],
         histories: dict[int, list[tuple[int, TrackedInstance]]],
         trail_renderer: TrailRenderer | None,
+        heatmap_aggregator: HeatmapAggregator | None,
         out_path: Path,
         thumbnail_path: Path,
         report: ProgressReporter,
-    ) -> None:
+    ) -> "np.ndarray | None":
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
         writer = cv2.VideoWriter(
             str(out_path), fourcc, video["fps"], (video["width"], video["height"])
@@ -200,6 +222,7 @@ class AnalysisPipeline:
 
         total = video["frame_count"] or len(frames_instances)
         frame_index = 0
+        first_frame = None
 
         capture = cv2.VideoCapture(video_path)
         try:
@@ -212,11 +235,17 @@ class AnalysisPipeline:
                     if frame_index < len(frames_instances)
                     else []
                 )
+                if first_frame is None:
+                    first_frame = frame.copy()
                 if trail_renderer is not None:
                     trail_renderer.draw(frame, histories, frame_index)
                 self._annotate_frame(frame, instances)
                 if frame_index == 0:
                     cv2.imwrite(str(thumbnail_path), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                if heatmap_aggregator is not None:
+                    heatmap_aggregator.add_points(
+                        [instance.center for instance in instances]
+                    )
                 writer.write(frame)
                 frame_index += 1
                 if frame_index % 10 == 0:
@@ -228,6 +257,7 @@ class AnalysisPipeline:
 
         if frame_index == 0:
             raise PipelineError("The rendering pass could not decode any frames.")
+        return first_frame
 
     @staticmethod
     def _annotate_frame(frame, instances: list[TrackedInstance]) -> None:
