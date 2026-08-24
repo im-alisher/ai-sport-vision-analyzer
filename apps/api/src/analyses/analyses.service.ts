@@ -56,6 +56,42 @@ export class AnalysesService {
     return collection[id];
   }
 
+  async list(params: {
+    sport?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{
+    records: AnalysisRecord[];
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  }> {
+    const collection = await this.jsonStore.readCollection<AnalysisRecord>(ANALYSIS_COLLECTION);
+    const all = Object.values(collection).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const filtered = all.filter(
+      (record) =>
+        (!params.sport || record.sport === params.sport) &&
+        (!params.status || record.status === params.status),
+    );
+
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 12));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const start = (page - 1) * pageSize;
+
+    return {
+      records: filtered.slice(start, start + pageSize),
+      page,
+      pageSize,
+      total,
+      totalPages,
+    };
+  }
+
   async getRequired(id: string): Promise<AnalysisRecord> {
     const record = await this.findById(id);
     if (!record) {

@@ -2,6 +2,9 @@ import type {
   AnalysisDetail,
   ApiErrorBody,
   CreateAnalysisPayload,
+  ListAnalysesParams,
+  Paginated,
+  AnalysisSummary,
   UploadMetadata,
 } from '@shared';
 
@@ -97,4 +100,20 @@ export async function getAnalysis(analysisId: string): Promise<AnalysisDetail> {
   const response = await fetch(`${API_URL}/analyses/${analysisId}`);
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as AnalysisDetail;
+}
+
+export async function listAnalyses(
+  params: ListAnalysesParams = {},
+): Promise<Paginated<AnalysisSummary>> {
+  const search = new URLSearchParams();
+  if (params.sport) search.set('sport', params.sport);
+  if (params.status) search.set('status', params.status);
+  if (params.page) search.set('page', String(params.page));
+  if (params.pageSize) search.set('pageSize', String(params.pageSize));
+  if (params.search) search.set('search', params.search);
+
+  const query = search.toString();
+  const response = await fetch(`${API_URL}/analyses${query ? `?${query}` : ''}`);
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as Paginated<AnalysisSummary>;
 }

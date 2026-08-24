@@ -7,14 +7,22 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import type { AnalysisDetail, AnalysisRecord, UploadMetadata } from '../common/interfaces/domain';
+import type {
+  AnalysisDetail,
+  AnalysisRecord,
+  AnalysisSummary,
+  Paginated,
+  UploadMetadata,
+} from '../common/interfaces/domain';
 import { AnalysesService } from './analyses.service';
 import { ExportService } from './export.service';
 import { OrchestratorService } from './orchestrator.service';
 import { CreateAnalysisDto } from './dto/create-analysis.dto';
+import { ListAnalysesDto } from './dto/list-analyses.dto';
 import { UploadsService } from '../uploads/uploads.service';
 
 const uuidV4 = new ParseUUIDPipe({ version: '4' });
@@ -31,6 +39,18 @@ export class AnalysesController {
     private readonly uploads: UploadsService,
     private readonly exports: ExportService,
   ) {}
+
+  @Get()
+  async list(@Query() query: ListAnalysesDto): Promise<Paginated<AnalysisSummary>> {
+    const { records, page, pageSize, total, totalPages } = await this.analyses.list(query);
+    return {
+      items: records.map((record) => this.toSummary(record)),
+      page,
+      pageSize,
+      total,
+      totalPages,
+    };
+  }
 
   @Post()
   async create(@Body() dto: CreateAnalysisDto): Promise<AnalysisDetail> {
@@ -103,6 +123,28 @@ export class AnalysesController {
       attachmentFilename(`analysis-${record.id.slice(0, 8)}-tracks.csv`),
     );
     res.send(this.exports.tracksCsv(record));
+  }
+
+  private toSummary(record: AnalysisRecord): AnalysisSummary {
+    const completed = record.status === 'completed';
+    const result = record.result;
+    const thumbnail = result?.artifacts.thumbnail;
+
+    return {
+      id: record.id,
+      sport: record.sport,
+      status: record.status,
+      progress: record.progress,
+      createdAt: record.createdAt,
+      completedAt: record.completedAt ?? null,
+      durationSeconds: completed && result ? result.video.durationSeconds : null,
+      activityScore: completed && result ? result.analytics.activity.score : null,
+      playersDetected: completed && result ? result.tracking.totalTracks : null,
+      thumbnailUrl:
+        completed && result
+          ? `/storage/analyses/${record.id}/${thumbnail ?? 'thumbnail.jpg'}`
+          : null,
+    };
   }
 
   private async requireCompleted(id: string): Promise<AnalysisRecord> {

@@ -194,6 +194,27 @@ export interface AnalysisExportLinks {
   tracksCsv: string;
 }
 
+export interface AnalysisSummary {
+  id: string;
+  sport: SportType;
+  status: JobStatus;
+  progress: number;
+  createdAt: string;
+  completedAt: string | null;
+  durationSeconds: number | null;
+  activityScore: number | null;
+  playersDetected: number | null;
+  thumbnailUrl: string | null;
+}
+
+export interface Paginated<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface AnalysisDetail {
   id: string;
   sport: SportType;
