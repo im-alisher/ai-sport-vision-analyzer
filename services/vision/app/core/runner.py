@@ -17,6 +17,7 @@ class Runner:
         self._settings = settings
 
     def start(self, job_id: str, request: AnalyzeRequest) -> None:
+        self._registry.create(job_id)
         thread = threading.Thread(
             target=self._execute,
             args=(job_id, request),

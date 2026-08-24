@@ -102,6 +102,8 @@ export class OrchestratorService {
     jobId: string,
   ): Promise<VisionJobStatus> {
     const deadline = Date.now() + this.config.jobTimeoutMs;
+    const maxConsecutiveFailures = 8;
+    let consecutiveFailures = 0;
     let lastStage: StageKey | null = null;
 
     while (Date.now() < deadline) {
@@ -109,9 +111,18 @@ export class OrchestratorService {
       let job: VisionJobStatus;
       try {
         job = await this.vision.getJob(jobId);
+        consecutiveFailures = 0;
       } catch (caught) {
+        consecutiveFailures += 1;
+        const message = caught instanceof Error ? caught.message : String(caught);
+        if (consecutiveFailures >= maxConsecutiveFailures) {
+          throw new Error(
+            `Lost contact with the vision job (${message}). ` +
+              'Was the vision service restarted or stopped while processing?',
+          );
+        }
         this.logger.warn(
-          `Poll failed for ${jobId}: ${caught instanceof Error ? caught.message : caught}`,
+          `Poll failed for ${jobId} (${consecutiveFailures}/${maxConsecutiveFailures}): ${message}`,
         );
         continue;
       }
