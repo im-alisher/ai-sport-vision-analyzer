@@ -1,4 +1,5 @@
 import { Cpu, TrendingUp, Upload } from 'lucide-react';
+import { Card } from '@/components/ui/card';
 
 const steps = [
   {

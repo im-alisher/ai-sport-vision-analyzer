@@ -1,3 +1,15 @@
+export function formatNumber(value: number, digits = 1): string {
+  if (!Number.isFinite(value)) return '—';
+  return new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+export function formatPercent(fraction: number, digits = 0): string {
+  if (!Number.isFinite(fraction)) return '—';
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(fraction * 100)}%`;
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];

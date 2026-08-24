@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { LogoMark } from './logo-mark';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
-import { buttonClasses } from '@/components/ui/button';
+import { buttonClasses, Button } from '@/components/ui/button';
 
 const navLinks = [
   { label: 'Features', href: '#features' },
