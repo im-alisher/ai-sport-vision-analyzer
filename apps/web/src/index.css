@@ -12,3 +12,9 @@
     @apply bg-white font-sans text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100;
   }
 }
+
+@layer utilities {
+  .text-gradient {
+    @apply bg-gradient-to-r from-indigo-500 via-sky-500 to-cyan-400 bg-clip-text text-transparent;
+  }
+}
