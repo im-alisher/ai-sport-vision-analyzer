@@ -15,6 +15,7 @@ from app.pipeline.serialization import build_histories, build_tracking_section
 from app.pose.skeleton import SKELETON_DEFINITION, draw_skeleton
 from app.render.annotator import draw_detection_box
 from app.render.palette import track_color_bgr
+from app.render.trails import TrailRenderer
 from app.render.transcode import reencode_for_browsers
 from app.tracking.factory import build_tracker
 from app.tracking.models import TrackedInstance
@@ -45,10 +46,17 @@ class AnalysisPipeline:
 
         processed_path = output_dir / "processed.mp4"
         thumbnail_path = output_dir / "thumbnail.jpg"
+        trail_renderer = (
+            TrailRenderer(request.options.trail_length)
+            if request.options.trails_enabled
+            else None
+        )
         self._run_render_pass(
             video=video,
             video_path=request.video_path,
             frames_instances=frames_instances,
+            histories=histories,
+            trail_renderer=trail_renderer,
             out_path=processed_path,
             thumbnail_path=thumbnail_path,
             report=report,
@@ -94,6 +102,10 @@ class AnalysisPipeline:
                 ),
             },
             "tracking": tracking_section,
+            "trails": {
+                "enabled": request.options.trails_enabled,
+                "maxPointsPerTrack": request.options.trail_length,
+            },
             "artifacts": artifacts,
             "browserCompatibleVideo": browser_compatible,
             "warnings": warnings,
@@ -173,6 +185,8 @@ class AnalysisPipeline:
         video: dict[str, float],
         video_path: str,
         frames_instances: list[list[TrackedInstance]],
+        histories: dict[int, list[tuple[int, TrackedInstance]]],
+        trail_renderer: TrailRenderer | None,
         out_path: Path,
         thumbnail_path: Path,
         report: ProgressReporter,
@@ -198,6 +212,8 @@ class AnalysisPipeline:
                     if frame_index < len(frames_instances)
                     else []
                 )
+                if trail_renderer is not None:
+                    trail_renderer.draw(frame, histories, frame_index)
                 self._annotate_frame(frame, instances)
                 if frame_index == 0:
                     cv2.imwrite(str(thumbnail_path), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
