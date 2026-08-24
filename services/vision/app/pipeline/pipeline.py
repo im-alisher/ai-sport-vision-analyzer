@@ -11,9 +11,13 @@ from app.core.errors import PipelineError
 from app.detection.factory import build_detector
 from app.detection.models import Detection
 from app.models.schemas import AnalyzeRequest
+from app.pipeline.serialization import build_histories, build_tracking_section
 from app.pose.skeleton import SKELETON_DEFINITION, draw_skeleton
 from app.render.annotator import draw_detection_box
+from app.render.palette import track_color_bgr
 from app.render.transcode import reencode_for_browsers
+from app.tracking.factory import build_tracker
+from app.tracking.models import TrackedInstance
 
 ProgressReporter = Callable[[str, float], None]
 
@@ -30,28 +34,32 @@ class AnalysisPipeline:
         video = self._probe(request.video_path)
         report("probe", 5.0)
 
-        frames_detections, detection_stats = self._run_detection_pass(request, video, report)
-        artifacts: dict[str, str] = {}
+        frames_instances, detection_stats, algorithm = self._run_detection_pass(request, video, report)
+        histories = build_histories(frames_instances)
+        tracking_section = build_tracking_section(
+            histories,
+            fps=video["fps"],
+            algorithm=algorithm,
+            max_samples=self._settings.max_samples_per_track,
+        )
 
         processed_path = output_dir / "processed.mp4"
         thumbnail_path = output_dir / "thumbnail.jpg"
         self._run_render_pass(
-            request=request,
             video=video,
-            frames_detections=frames_detections,
+            video_path=request.video_path,
+            frames_instances=frames_instances,
             out_path=processed_path,
             thumbnail_path=thumbnail_path,
             report=report,
         )
-        artifacts["processedVideo"] = processed_path.name
-
-        if reencode_for_browsers(processed_path, self._settings.ffmpeg_timeout_seconds):
-            browser_compatible = True
-        else:
-            browser_compatible = False
-
+        artifacts: dict[str, str] = {"processedVideo": processed_path.name}
         if thumbnail_path.is_file():
             artifacts["thumbnail"] = thumbnail_path.name
+
+        browser_compatible = reencode_for_browsers(
+            processed_path, self._settings.ffmpeg_timeout_seconds
+        )
 
         warnings: list[str] = []
         if not browser_compatible:
@@ -59,6 +67,11 @@ class AnalysisPipeline:
                 "FFmpeg was not available or failed, so the processed video uses the mp4v "
                 "codec which many browsers cannot play inline. Download it or install FFmpeg "
                 "and re-run for browser-friendly output."
+            )
+        if algorithm != "bytetrack":
+            warnings.append(
+                "The 'supervision' package is not installed, so the built-in IoU fallback "
+                "tracker was used instead of ByteTrack."
             )
 
         result = {
@@ -76,11 +89,12 @@ class AnalysisPipeline:
                 "skeletonDefinition": SKELETON_DEFINITION,
                 "framesWithPoses": sum(
                     1
-                    for detections in frames_detections
-                    if any(d.keypoints is not None for d in detections)
+                    for instances in frames_instances
+                    if any(instance.keypoints is not None for instance in instances)
                 ),
             },
-            "artifacts": {key: value for key, value in artifacts.items()},
+            "tracking": tracking_section,
+            "artifacts": artifacts,
             "browserCompatibleVideo": browser_compatible,
             "warnings": warnings,
         }
@@ -117,66 +131,74 @@ class AnalysisPipeline:
 
     def _run_detection_pass(
         self, request: AnalyzeRequest, video: dict[str, float], report: ProgressReporter
-    ) -> tuple[list[list[Detection]], dict[str, object]]:
+    ) -> tuple[list[list[TrackedInstance]], dict[str, object], str]:
         detector = build_detector(self._settings, request.options.confidence_threshold)
+        tracker = build_tracker(self._settings, video["fps"])
         total = video["frame_count"]
 
-        frames_detections: list[list[Detection]] = []
+        frames_instances: list[list[TrackedInstance]] = []
         detections_found = 0
 
         capture = cv2.VideoCapture(request.video_path)
         try:
+            frame_index = 0
             while True:
                 ok, frame = capture.read()
                 if not ok:
                     break
-                detections = detector.detect(frame)
-                frames_detections.append(detections)
+                detections: list[Detection] = detector.detect(frame)
                 detections_found += len(detections)
-                frames_processed = len(frames_detections)
-                if frames_processed % 10 == 0:
-                    denominator = total if total > 0 else frames_processed
-                    progress = 5.0 + 50.0 * min(1.0, frames_processed / max(1, denominator))
+                frames_instances.append(tracker.update(detections, frame_index))
+                frame_index += 1
+                if frame_index % 10 == 0:
+                    denominator = total if total > 0 else frame_index
+                    progress = 5.0 + 50.0 * min(1.0, frame_index / max(1, denominator))
                     report("detect", min(progress, 55.0))
         finally:
             capture.release()
 
-        if not frames_detections:
+        if not frames_instances:
             raise PipelineError("No frames could be decoded from the video.")
 
         stats = {
             "model": detector.name,
-            "framesProcessed": len(frames_detections),
-            "averageDetectionsPerFrame": round(detections_found / len(frames_detections), 3),
+            "framesProcessed": len(frames_instances),
+            "averageDetectionsPerFrame": round(detections_found / len(frames_instances), 3),
             "confidenceThreshold": request.options.confidence_threshold,
         }
-        return frames_detections, stats
+        return frames_instances, stats, tracker.algorithm
 
     def _run_render_pass(
         self,
-        request: AnalyzeRequest,
         video: dict[str, float],
-        frames_detections: list[list[Detection]],
+        video_path: str,
+        frames_instances: list[list[TrackedInstance]],
         out_path: Path,
         thumbnail_path: Path,
         report: ProgressReporter,
     ) -> None:
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(out_path), fourcc, video["fps"], (video["width"], video["height"]))
+        writer = cv2.VideoWriter(
+            str(out_path), fourcc, video["fps"], (video["width"], video["height"])
+        )
         if not writer.isOpened():
             raise PipelineError("Could not open the video writer for the processed output.")
 
-        total = video["frame_count"] or len(frames_detections)
+        total = video["frame_count"] or len(frames_instances)
         frame_index = 0
 
-        capture = cv2.VideoCapture(request.video_path)
+        capture = cv2.VideoCapture(video_path)
         try:
             while True:
                 ok, frame = capture.read()
                 if not ok:
                     break
-                detections = frames_detections[frame_index] if frame_index < len(frames_detections) else []
-                self._annotate_frame(frame, detections)
+                instances = (
+                    frames_instances[frame_index]
+                    if frame_index < len(frames_instances)
+                    else []
+                )
+                self._annotate_frame(frame, instances)
                 if frame_index == 0:
                     cv2.imwrite(str(thumbnail_path), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
                 writer.write(frame)
@@ -191,8 +213,15 @@ class AnalysisPipeline:
         if frame_index == 0:
             raise PipelineError("The rendering pass could not decode any frames.")
 
-    def _annotate_frame(self, frame, detections: list[Detection]) -> None:
-        for detection in detections:
-            draw_detection_box(frame, detection.bbox)
-            if detection.keypoints is not None:
-                draw_skeleton(frame, detection.keypoints)
+    @staticmethod
+    def _annotate_frame(frame, instances: list[TrackedInstance]) -> None:
+        for instance in instances:
+            color = track_color_bgr(instance.track_id)
+            draw_detection_box(
+                frame,
+                instance.bbox,
+                color_bgr=color,
+                label=f"Player {instance.track_id}",
+            )
+            if instance.keypoints is not None:
+                draw_skeleton(frame, instance.keypoints)
