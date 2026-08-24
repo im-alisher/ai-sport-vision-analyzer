@@ -76,6 +76,15 @@ export function Navbar() {
             ))}
             <li>
               <Link
+                to="/history"
+                onClick={() => setMenuOpen(false)}
+                className="block rounded-lg px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800/70"
+              >
+                Analysis history
+              </Link>
+            </li>
+            <li>
+              <Link
                 to="/upload"
                 onClick={() => setMenuOpen(false)}
                 className="mt-1 block rounded-lg bg-gradient-to-r from-indigo-500 to-cyan-500 px-3 py-2 text-center text-sm font-medium text-white"
