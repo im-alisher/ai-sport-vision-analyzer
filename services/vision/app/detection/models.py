@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -6,6 +7,7 @@ class Detection:
     bbox: tuple[float, float, float, float]
     confidence: float
     class_id: int
+    keypoints: Any | None = None
 
     @property
     def center_x(self) -> float:

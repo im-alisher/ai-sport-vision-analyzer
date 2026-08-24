@@ -51,16 +51,26 @@ class YoloPoseDetector:
         confidences = boxes.conf.cpu().numpy()
         class_ids = boxes.cls.cpu().numpy().astype(int)
 
+        keypoints_all = None
+        keypoints = getattr(result, "keypoints", None)
+        if keypoints is not None and getattr(keypoints, "data", None) is not None:
+            try:
+                keypoints_all = keypoints.data.cpu().numpy()
+            except Exception:
+                keypoints_all = None
+
         detections: list[Detection] = []
         for i in range(len(xyxy)):
             if int(class_ids[i]) != PERSON_CLASS_ID:
                 continue
             x1, y1, x2, y2 = (float(v) for v in xyxy[i])
+            person_keypoints = keypoints_all[i] if keypoints_all is not None else None
             detections.append(
                 Detection(
                     bbox=(x1, y1, x2, y2),
                     confidence=float(confidences[i]),
                     class_id=int(class_ids[i]),
+                    keypoints=person_keypoints,
                 )
             )
         return detections

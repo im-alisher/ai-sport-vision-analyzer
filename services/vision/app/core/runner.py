@@ -38,16 +38,16 @@ class Runner:
                 self._registry.report_progress(job_id, stage, progress)
 
         try:
-            result_path = pipeline.run(request, report)
+            result_path, artifacts = pipeline.run(request, report)
+            stored_artifacts = dict(artifacts)
+            stored_artifacts["resultJson"] = "result.json"
             self._registry.mutate(
                 job_id,
                 status="completed",
                 progress=100.0,
                 stage="analytics",
                 result_path=str(result_path),
-                artifacts={
-                    "resultJson": "result.json",
-                },
+                artifacts=stored_artifacts,
             )
         except Exception as exc:
             logger.exception("Vision job %s failed", job_id)
