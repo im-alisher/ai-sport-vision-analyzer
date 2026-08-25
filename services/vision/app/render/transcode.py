@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -30,6 +31,10 @@ def resolve_ffmpeg() -> str | None:
 def reencode_for_browsers(video_path: Path, timeout_seconds: int) -> bool:
     ffmpeg = resolve_ffmpeg()
     if ffmpeg is None:
+        logging.getLogger(__name__).warning(
+            "FFmpeg not found (checked PATH and winget install folders); "
+            "skipping browser re-encode."
+        )
         return False
 
     target = video_path.with_name(f"{video_path.stem}-web.mp4")

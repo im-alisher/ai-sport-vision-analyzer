@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Callable
 
@@ -19,11 +20,13 @@ from app.render.annotator import draw_detection_box
 from app.render.heatmap import HeatmapAggregator
 from app.render.palette import track_color_bgr
 from app.render.trails import TrailRenderer
-from app.render.transcode import reencode_for_browsers
+from app.render.transcode import reencode_for_browsers, resolve_ffmpeg
 from app.tracking.factory import build_tracker
 from app.tracking.models import TrackedInstance
 
 ProgressReporter = Callable[[str, float], None]
+
+logger = logging.getLogger(__name__)
 
 
 class AnalysisPipeline:
@@ -86,8 +89,11 @@ class AnalysisPipeline:
                 "peakIntensity": round(heatmap_aggregator.peak_intensity, 2),
             }
 
-        browser_compatible = reencode_for_browsers(
-            processed_path, self._settings.ffmpeg_timeout_seconds
+        ffmpeg_path = resolve_ffmpeg()
+        browser_compatible = (
+            reencode_for_browsers(processed_path, self._settings.ffmpeg_timeout_seconds)
+            if ffmpeg_path is not None
+            else False
         )
 
         report("analytics", 96.0)
@@ -102,11 +108,19 @@ class AnalysisPipeline:
 
         warnings: list[str] = []
         if not browser_compatible:
-            warnings.append(
-                "FFmpeg was not available or failed, so the processed video uses the mp4v "
-                "codec which many browsers cannot play inline. Download it or install FFmpeg "
-                "and re-run for browser-friendly output."
-            )
+            if ffmpeg_path is None:
+                logger.warning("Browser re-encode skipped: FFmpeg not found.")
+                warnings.append(
+                    "FFmpeg was not found on this machine (checked PATH and winget folders), "
+                    "so the processed video keeps the mp4v codec which browsers cannot play "
+                    "inline. Download it instead, or install FFmpeg and re-run."
+                )
+            else:
+                logger.warning("Browser re-encode failed despite FFmpeg at %s.", ffmpeg_path)
+                warnings.append(
+                    "FFmpeg was found but the H.264 re-encode failed, so the processed video "
+                    "keeps the mp4v codec which browsers cannot play inline. Download it instead."
+                )
         if algorithm != "bytetrack":
             warnings.append(
                 "The 'supervision' package is not installed, so the built-in IoU fallback "
