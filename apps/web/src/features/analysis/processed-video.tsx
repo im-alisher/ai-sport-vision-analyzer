@@ -12,6 +12,9 @@ interface ProcessedVideoProps {
 export function ProcessedVideo({ src, poster, browserCompatible }: ProcessedVideoProps) {
   const [failed, setFailed] = useState(false);
   const playable = browserCompatible && Boolean(src) && !failed;
+  const unavailableMessage = browserCompatible
+    ? 'The annotated video could not be loaded from the API server. Make sure the API is running, then refresh this page.'
+    : 'The annotated copy could not be re-encoded for browser playback (ffmpeg may be missing on the server). Use the download button to grab the processed MP4.';
 
   return (
     <Card>
@@ -43,8 +46,7 @@ export function ProcessedVideo({ src, poster, browserCompatible }: ProcessedVide
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center dark:border-zinc-700 dark:bg-zinc-900/60">
             <AlertTriangle className="h-6 w-6 text-amber-500" />
             <p className="max-w-md text-sm text-zinc-600 dark:text-zinc-300">
-              The annotated copy could not be re-encoded for browser playback (ffmpeg may be
-              missing on the server). Use the download button to grab the processed MP4.
+              {unavailableMessage}
             </p>
           </div>
         )}
