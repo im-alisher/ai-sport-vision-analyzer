@@ -13,6 +13,9 @@ import * as path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { Transform } from 'node:stream';
 import { APP_CONFIG } from '../config/app-config';
 import type { AppConfig } from '../config/app-config';
 import { StorageService } from '../storage/storage.service';
@@ -22,6 +25,7 @@ import type { UploadMetadata } from '../common/interfaces/domain';
 
 const URL_DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 const YTDLP_TIMEOUT_MS = 20 * 60 * 1000;
+const MAX_REDIRECTS = 5;
 
 export interface UploadRecord extends UploadMetadata {
   storedPath: string;
@@ -70,9 +74,19 @@ export class UploadsService {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new BadRequestException('Only http(s) URLs are supported.');
     }
+    if (parsed.username || parsed.password) {
+      throw new BadRequestException('URLs containing credentials are not supported.');
+    }
+    await assertPublicUrl(parsed);
 
     const urlName = decodeURIComponent(path.basename(parsed.pathname));
     const directExt = urlName.toLowerCase().match(/\.(mp4|webm|mov|avi|mkv)$/)?.[0];
+
+    if (!directExt && !isSupportedPlatformHost(parsed.hostname)) {
+      throw new BadRequestException(
+        'Platform page imports currently support YouTube URLs only. Use a direct video URL for other hosts.',
+      );
+    }
 
     const source = directExt
       ? await this.downloadDirect(parsed, path.join(os.tmpdir(), `${randomUUID()}${directExt}`))
@@ -91,10 +105,7 @@ export class UploadsService {
   ): Promise<{ filePath: string; originalName: string; extension: string; mimeType: string }> {
     let response: Response;
     try {
-      response = await fetch(parsed, {
-        signal: AbortSignal.timeout(URL_DOWNLOAD_TIMEOUT_MS),
-        redirect: 'follow',
-      });
+      response = await fetchPublicUrl(parsed);
     } catch {
       throw new BadRequestException('Could not reach the video URL.');
     }
@@ -107,7 +118,19 @@ export class UploadsService {
       throw new BadRequestException('The remote video exceeds the upload size limit.');
     }
 
-    await pipeline(Readable.fromWeb(response.body as never), fs.createWriteStream(targetPath));
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body as never),
+        new ByteLimitTransform(this.config.maxUploadBytes),
+        fs.createWriteStream(targetPath, { flags: 'wx' }),
+      );
+    } catch (caught) {
+      await fsp.rm(targetPath, { force: true });
+      if (caught instanceof DownloadTooLargeError) {
+        throw new BadRequestException('The remote video exceeds the upload size limit.');
+      }
+      throw new BadRequestException('The remote video download failed.');
+    }
 
     const stat = await fsp.stat(targetPath);
     if (stat.size <= 0) {
@@ -296,6 +319,114 @@ export class UploadsService {
       createdAt: record.createdAt,
     };
   }
+}
+
+class DownloadTooLargeError extends Error {}
+
+class ByteLimitTransform extends Transform {
+  private received = 0;
+
+  constructor(private readonly limit: number) {
+    super();
+  }
+
+  override _transform(
+    chunk: Buffer,
+    _encoding: BufferEncoding,
+    callback: (error?: Error | null, data?: Buffer) => void,
+  ): void {
+    this.received += chunk.length;
+    if (this.received > this.limit) {
+      callback(new DownloadTooLargeError());
+      return;
+    }
+    callback(null, chunk);
+  }
+}
+
+async function fetchPublicUrl(initialUrl: URL): Promise<Response> {
+  let current = initialUrl;
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+    await assertPublicUrl(current);
+    const response = await fetch(current, {
+      signal: AbortSignal.timeout(URL_DOWNLOAD_TIMEOUT_MS),
+      redirect: 'manual',
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+
+    const location = response.headers.get('location');
+    if (!location || redirects === MAX_REDIRECTS) {
+      throw new Error('Too many redirects');
+    }
+    current = new URL(location, current);
+    if (current.protocol !== 'http:' && current.protocol !== 'https:') {
+      throw new Error('Unsafe redirect protocol');
+    }
+  }
+  throw new Error('Too many redirects');
+}
+
+async function assertPublicUrl(url: URL): Promise<void> {
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    throw new BadRequestException('Private or local network URLs are not allowed.');
+  }
+
+  let addresses: string[];
+  if (isIP(hostname)) {
+    addresses = [hostname];
+  } else {
+    try {
+      addresses = (await lookup(hostname, { all: true, verbatim: true })).map(
+        (entry) => entry.address,
+      );
+    } catch {
+      throw new BadRequestException('The video URL hostname could not be resolved.');
+    }
+  }
+  if (addresses.length === 0 || addresses.some(isPrivateAddress)) {
+    throw new BadRequestException('Private or local network URLs are not allowed.');
+  }
+}
+
+function isPrivateAddress(address: string): boolean {
+  const normalized = address.toLowerCase().split('%')[0];
+  if (normalized === '::' || normalized === '::1') return true;
+  if (
+    normalized.startsWith('fc') ||
+    normalized.startsWith('fd') ||
+    normalized.startsWith('fe8') ||
+    normalized.startsWith('fe9') ||
+    normalized.startsWith('fea') ||
+    normalized.startsWith('feb')
+  ) {
+    return true;
+  }
+  if (normalized.startsWith('::ffff:')) return isPrivateAddress(normalized.slice(7));
+  if (isIP(normalized) !== 4) return false;
+
+  const [a, b] = normalized.split('.').map(Number);
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+function isSupportedPlatformHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.$/, '');
+  return (
+    normalized === 'youtu.be' ||
+    normalized === 'youtube.com' ||
+    normalized.endsWith('.youtube.com') ||
+    normalized === 'youtube-nocookie.com' ||
+    normalized.endsWith('.youtube-nocookie.com')
+  );
 }
 
 function execFileAsync(

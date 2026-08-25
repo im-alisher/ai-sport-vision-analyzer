@@ -29,7 +29,7 @@ entirely on your own machine.
 
 ## Prerequisites
 
-- Node.js >= 18.18 and npm
+- Node.js >= 20.19 and npm
 - Python >= 3.10 (3.11 recommended) with `venv`
 - ffmpeg on PATH (optional — enables browser-friendly re-encoding of the output video;
   without it you can still download the raw annotated MP4)
@@ -44,6 +44,7 @@ entirely on your own machine.
 
 | Variable                    | Default                  | Purpose                          |
 | --------------------------- | ------------------------ | -------------------------------- |
+| `API_HOST`                  | `127.0.0.1`              | API bind address                 |
 | `PORT`                      | `4000`                   | HTTP port                        |
 | `CORS_ORIGIN`               | allow all                | Comma-separated allowed origins  |
 | `STORAGE_DIR`               | `<repo>/storage`         | Artifact + JSON store directory  |
@@ -63,6 +64,10 @@ entirely on your own machine.
 | `DETECTION_CONFIDENCE`   | `0.35`             | Detector confidence threshold             |
 | `MAX_SAMPLES_PER_TRACK`  | `900`              | Stored positions per player in the result |
 | `FFMPEG_TIMEOUT_SECONDS` | `300`              | Re-encode timeout                         |
+
+The vision service is an internal worker and should remain bound to `127.0.0.1`.
+Do not expose port `8000` directly to the public internet; route user requests
+through the API service instead.
 
 ### Web (`apps/web`)
 

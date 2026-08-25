@@ -1,7 +1,6 @@
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.core.registry import JobRegistry
@@ -21,14 +20,6 @@ app = FastAPI(
     title="SportVision Vision Service",
     version="0.1.0",
     description="Internal computer-vision engine: detection, tracking, pose, rendering and analytics.",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
 )
 
 registry = JobRegistry()
