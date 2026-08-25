@@ -33,6 +33,9 @@ entirely on your own machine.
 - Python >= 3.10 (3.11 recommended) with `venv`
 - ffmpeg on PATH (optional — enables browser-friendly re-encoding of the output video;
   without it you can still download the raw annotated MP4)
+- yt-dlp (optional — only needed for the "From URL" panel with platform links such as
+  YouTube; direct `.mp4`/`.webm` URLs work without it. Install: `winget install yt-dlp.Yt-dlp`
+  or `pip install yt-dlp`)
 - First run downloads YOLO weights (`yolov8n-pose.pt`, ~7 MB) automatically.
 
 ## Environment Variables

@@ -87,6 +87,16 @@ export function uploadVideo(file: File, onProgress?: (percent: number) => void):
   return { promise, abort: () => xhr.abort() };
 }
 
+export async function createUploadFromUrl(url: string): Promise<UploadMetadata> {
+  const response = await fetch(`${API_URL}/uploads/from-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as UploadMetadata;
+}
+
 export async function createAnalysis(payload: CreateAnalysisPayload): Promise<AnalysisDetail> {
   const response = await fetch(`${API_URL}/analyses`, {
     method: 'POST',
