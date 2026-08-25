@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -28,6 +29,8 @@ export interface UploadRecord extends UploadMetadata {
 
 @Injectable()
 export class UploadsService {
+  private readonly logger = new Logger(UploadsService.name);
+
   constructor(
     private readonly storage: StorageService,
     private readonly jsonStore: JsonStore,
@@ -146,20 +149,45 @@ export class UploadsService {
     if (ffmpegDir) {
       args.unshift('--ffmpeg-location', ffmpegDir);
     }
+
+    // yt-dlp >= 2025.05 needs a JS runtime for YouTube extraction; winget's
+    // yt-dlp package installs Deno as a dependency but it is usually not on
+    // PATH yet, so hand yt-dlp the absolute path.
+    // Default clients (android vr etc.) currently serve metadata but 403 on
+    // media bytes; mweb still downloads reliably.
+    args.unshift('--extractor-args', 'youtube:player_client=mweb');
+
+    const denoPath = resolveDeno();
+    if (denoPath) {
+      args.unshift('--js-runtimes', `deno:${denoPath}`);
+    }
+
     args.push(rawUrl);
 
     try {
-      await execFileAsync(ytDlp.command, [...ytDlp.prefix, ...args], {
+      const { stderr } = await execFileAsync(ytDlp.command, [...ytDlp.prefix, ...args], {
         timeout: YTDLP_TIMEOUT_MS,
         maxBuffer: 8 * 1024 * 1024,
         windowsHide: true,
       });
+      if (stderr.trim()) {
+        this.logger.warn(`yt-dlp stderr: ${stderr.trim().slice(-2000)}`);
+      }
     } catch (caught) {
       await this.cleanupTemplate(template);
       const code = (caught as { code?: string }).code;
+      const stderr = ((caught as { stderr?: string }).stderr ?? '').slice(-2000);
+      if (stderr) {
+        this.logger.error(`yt-dlp failed: ${stderr}`);
+      }
       if (code === 'ENOENT') {
         throw new BadRequestException(
           'This URL needs yt-dlp for platform pages. Install it once with: winget install yt-dlp.Yt-dlp',
+        );
+      }
+      if (/sign in|bot|cookies/i.test(stderr)) {
+        throw new BadRequestException(
+          'YouTube is requiring sign-in for this video (bot detection). Try a different clip, or a direct .mp4 link.',
         );
       }
       throw new BadRequestException(
@@ -274,24 +302,43 @@ function execFileAsync(
   command: string,
   args: string[],
   options: { timeout: number; maxBuffer: number; windowsHide: boolean },
-): Promise<void> {
+): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(command, args, options, (error) => (error ? reject(error) : resolve()));
+    execFile(command, args, options, (error, stdout, stderr) => {
+      if (error) {
+        (error as NodeJS.ErrnoException & { stderr?: string }).stderr = stderr;
+        reject(error);
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
   });
 }
 
 function resolveYtDlp(): { command: string; prefix: string[] } {
+  const localAppData = process.env.LOCALAPPDATA;
   const candidates: string[] = ['yt-dlp'];
 
-  const localAppData = process.env.LOCALAPPDATA;
   if (localAppData) {
-    candidates.push(path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'yt-dlp.exe'));
+    candidates.unshift(
+      path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'yt-dlp.exe'),
+    );
+    // winget portable packages sometimes skip creating Links aliases;
+    // look straight into the package folder.
+    const packagesDir = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
+    try {
+      for (const packageDir of fs.readdirSync(packagesDir)) {
+        if (packageDir.toLowerCase().startsWith('yt-dlp.yt-dlp')) {
+          candidates.unshift(path.join(packagesDir, packageDir, 'yt-dlp.exe'));
+        }
+      }
+    } catch {
+      // Packages dir unreadable — fall through to remaining candidates.
+    }
   }
 
   const venvScripts = path.resolve(process.cwd(), '..', '..', 'services', 'vision', '.venv');
-  for (const relative of ['Scripts/yt-dlp.exe', 'bin/yt-dlp']) {
-    candidates.push(path.join(venvScripts, ...relative.split('/')));
-  }
+  candidates.push(path.join(venvScripts, 'Scripts', 'yt-dlp.exe'));
 
   for (const candidate of candidates) {
     if (candidate === 'yt-dlp' || fs.existsSync(candidate)) {
@@ -301,13 +348,29 @@ function resolveYtDlp(): { command: string; prefix: string[] } {
   return { command: 'yt-dlp', prefix: [] };
 }
 
+function resolveDeno(): string | null {
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData) return null;
+  const packagesDir = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
+  try {
+    for (const packageDir of fs.readdirSync(packagesDir)) {
+      if (!packageDir.toLowerCase().startsWith('denoland.deno')) continue;
+      const candidate = path.join(packagesDir, packageDir, 'deno.exe');
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function resolveFfmpegDir(): string | null {
   const localAppData = process.env.LOCALAPPDATA;
   if (!localAppData) return null;
   const packagesDir = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
   try {
     for (const packageDir of fs.readdirSync(packagesDir)) {
-      if (!packageDir.startsWith('Gyan.FFmpeg')) continue;
+      if (!/^(Gyan|yt-dlp)\.FFmpeg/i.test(packageDir)) continue;
       const packagePath = path.join(packagesDir, packageDir);
       for (const build of fs.readdirSync(packagePath)) {
         const binDir = path.join(packagePath, build, 'bin');
