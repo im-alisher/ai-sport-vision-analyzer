@@ -5,6 +5,7 @@ import importlib.util
 import numpy as np
 
 from app.detection.models import Detection
+from app.tracking.geometry import iou
 from app.tracking.models import TrackedInstance
 
 
@@ -62,15 +63,29 @@ class ByteTrackWrapper:
             class_id=np.zeros(len(boxes), dtype=int),
         )
 
-        tracker_ids = self._apply_update(sv_detections)
+        tracked_boxes, tracker_ids = self._apply_update(sv_detections)
 
         results: list[TrackedInstance] = []
-        count = min(len(tracker_ids), len(detections))
-        for i in range(count):
-            track_id = int(tracker_ids[i])
+        unmatched = set(range(len(detections)))
+        count = min(len(tracker_ids), len(tracked_boxes))
+        for output_index in range(count):
+            track_id = int(tracker_ids[output_index])
             if track_id < 0:
                 continue
-            results.append(_to_instance(track_id, detections[i]))
+
+            # ByteTrack may filter or reorder detections. Match every tracked box
+            # back to its source detection instead of assuming positional alignment;
+            # otherwise IDs (and their pose keypoints) jump between people.
+            tracked_box = tuple(float(v) for v in tracked_boxes[output_index])
+            detection_index = max(
+                unmatched,
+                key=lambda index: iou(tracked_box, detections[index].bbox),
+                default=None,
+            )
+            if detection_index is None:
+                continue
+            unmatched.remove(detection_index)
+            results.append(_to_instance(track_id, detections[detection_index]))
         del frame_index
         return results
 
@@ -79,9 +94,12 @@ class ByteTrackWrapper:
         if isinstance(result, tuple):
             detections_out = result[0]
             if len(result) > 1 and result[1] is not None:
-                return np.asarray(result[1])
-            return getattr(detections_out, "tracker_id", [])
-        return getattr(result, "tracker_id", [])
+                return np.asarray(detections_out.xyxy), np.asarray(result[1])
+            return (
+                np.asarray(detections_out.xyxy),
+                np.asarray(getattr(detections_out, "tracker_id", [])),
+            )
+        return np.asarray(result.xyxy), np.asarray(getattr(result, "tracker_id", []))
 
 
 def _to_instance(track_id: int, detection: Detection) -> TrackedInstance:

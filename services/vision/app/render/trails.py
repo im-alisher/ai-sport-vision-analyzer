@@ -16,10 +16,14 @@ class TrailRenderer:
         frame,
         histories: dict[int, list[tuple[int, object]]],
         current_frame: int,
+        active_track_ids: set[int],
     ) -> None:
         height, width = frame.shape[:2]
+        max_jump = (width * width + height * height) ** 0.5 * 0.12
 
         for track_id, entries in histories.items():
+            if track_id not in active_track_ids:
+                continue
             points = [
                 entry[1].center
                 for entry in entries
@@ -27,6 +31,18 @@ class TrailRenderer:
             ]
             if len(points) > self.max_points:
                 points = points[-self.max_points :]
+            if len(points) < 2:
+                continue
+
+            # Start a fresh trail after an implausible single-frame jump. This
+            # prevents an occasional identity switch from drawing across the video.
+            start = 0
+            for i in range(1, len(points)):
+                dx = points[i][0] - points[i - 1][0]
+                dy = points[i][1] - points[i - 1][1]
+                if (dx * dx + dy * dy) ** 0.5 > max_jump:
+                    start = i
+            points = points[start:]
             if len(points) < 2:
                 continue
 

@@ -70,6 +70,7 @@ class AnalysisPipeline:
             histories=histories,
             trail_renderer=trail_renderer,
             heatmap_aggregator=heatmap_aggregator,
+            skeleton_enabled=request.options.skeleton_enabled,
             out_path=processed_path,
             thumbnail_path=thumbnail_path,
             report=report,
@@ -206,6 +207,12 @@ class AnalysisPipeline:
                 if not ok:
                     break
                 detections: list[Detection] = detector.detect(frame)
+                detections = self._filter_detections(
+                    detections,
+                    sport=request.sport.value,
+                    width=int(video["width"]),
+                    height=int(video["height"]),
+                )
                 detections_found += len(detections)
                 frames_instances.append(tracker.update(detections, frame_index))
                 frame_index += 1
@@ -235,6 +242,7 @@ class AnalysisPipeline:
         histories: dict[int, list[tuple[int, TrackedInstance]]],
         trail_renderer: TrailRenderer | None,
         heatmap_aggregator: HeatmapAggregator | None,
+        skeleton_enabled: bool,
         out_path: Path,
         thumbnail_path: Path,
         report: ProgressReporter,
@@ -264,8 +272,13 @@ class AnalysisPipeline:
                 if first_frame is None:
                     first_frame = frame.copy()
                 if trail_renderer is not None:
-                    trail_renderer.draw(frame, histories, frame_index)
-                self._annotate_frame(frame, instances)
+                    trail_renderer.draw(
+                        frame,
+                        histories,
+                        frame_index,
+                        {instance.track_id for instance in instances},
+                    )
+                self._annotate_frame(frame, instances, skeleton_enabled)
                 if frame_index == 0:
                     cv2.imwrite(str(thumbnail_path), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
                 if heatmap_aggregator is not None:
@@ -286,7 +299,36 @@ class AnalysisPipeline:
         return first_frame
 
     @staticmethod
-    def _annotate_frame(frame, instances: list[TrackedInstance]) -> None:
+    def _filter_detections(
+        detections: list[Detection], sport: str, width: int, height: int
+    ) -> list[Detection]:
+        if sport != "boxing" or len(detections) <= 2:
+            return detections
+
+        frame_area = max(1, width * height)
+        foreground: list[Detection] = []
+        for detection in detections:
+            x1, y1, x2, y2 = detection.bbox
+            area_ratio = max(0.0, x2 - x1) * max(0.0, y2 - y1) / frame_area
+            center_y = (y1 + y2) / 2.0
+            if area_ratio >= 0.015 and center_y >= height * 0.20:
+                foreground.append(detection)
+
+        candidates = foreground if len(foreground) >= 2 else detections
+        return sorted(
+            candidates,
+            key=lambda detection: (
+                max(0.0, detection.bbox[2] - detection.bbox[0])
+                * max(0.0, detection.bbox[3] - detection.bbox[1])
+                * detection.confidence
+            ),
+            reverse=True,
+        )[:2]
+
+    @staticmethod
+    def _annotate_frame(
+        frame, instances: list[TrackedInstance], skeleton_enabled: bool
+    ) -> None:
         for instance in instances:
             color = track_color_bgr(instance.track_id)
             draw_detection_box(
@@ -295,5 +337,5 @@ class AnalysisPipeline:
                 color_bgr=color,
                 label=f"Player {instance.track_id}",
             )
-            if instance.keypoints is not None:
+            if skeleton_enabled and instance.keypoints is not None:
                 draw_skeleton(frame, instance.keypoints)
