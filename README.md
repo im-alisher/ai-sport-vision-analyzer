@@ -5,6 +5,8 @@ football clip and SportVision detects players, estimates poses, tracks movement
 and produces colorful motion trails, heatmaps and performance analytics —
 entirely on your own machine.
 
+![SportVision AI Preview](assets/preview.png)
+
 ## Features
 
 - **Player detection & pose estimation** — YOLOv8-Pose runs frame-by-frame on CPU or CUDA GPU.
